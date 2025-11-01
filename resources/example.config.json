@@ -1,0 +1,36 @@
+{
+    "http": {
+        "viewUrl": "http://localhost",
+        "port": 8090,
+        "contextPath": "/idp",
+        "headers": {
+            "Custom-Header-Name": "Hello"
+        }
+    },
+    "certs": {
+        "key": "/path/to/key.pem",
+        "cert": "/path/to/cert.pem"
+    },
+    "saml": {
+        "entityId": "sso.example.com",
+        "expiration": 3600,
+        "indexes": {
+            "http://localhost:8080": {
+                "0": "http://localhost:8080/sp/saml2/assertion-consumer"
+            },
+            "https://other-sp.example.com": {
+                "29": "https://other-sp.example.com/assertion-consumer"
+            }
+        }
+    },
+    "users": [
+        {
+            "spidCode": "_eceaa703-7f8a-4524-af46-54e1f1c750fb",
+            "name": "Mario",
+            "familyName": "Rossi",
+            "email": "mrossi@example.com",
+            "fiscalNumber": "TINIT-RSSMRA80A01H501U",
+            "dateOfBirth": "2004-02-20"
+        }
+    ]
+}

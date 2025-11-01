@@ -1,0 +1,32 @@
+{
+    "http": {
+        "viewUrl": "http://localhost:8095",
+        "port": 8095,
+        "contextPath": "",
+        "headers": {
+        }
+    },
+    "certs": {
+        "key": "/key.pem",
+        "cert": "/cert.pem"
+    },
+    "saml": {
+        "entityId": "http://localhost:8095",
+        "expiration": 3600,
+        "indexes": {
+            "": {
+            }
+        }
+    },
+    "users": [
+        {
+            "spidCode": "_eceaa703-7f8a-4524-af46-54e1f1c750fb",
+            "name": "Mario",
+            "familyName": "Rossi",
+            "email": "mrossi@example.com",
+            "fiscalNumber": "TINIT-RSSMRA80A01H501U",
+            "dateOfBirth": "2004-02-20"
+        }
+    ]
+}
+
