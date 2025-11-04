@@ -49,7 +49,11 @@ func CreateIdentityProvider() (*saml.IdentityProvider, error) {
 
 	idpURL, err := url.Parse(cfg.Http.ViewUrl + "/sso")
 	if err != nil {
-		return nil, fmt.Errorf("Invalid entity ID URL: %w", err)
+		return nil, fmt.Errorf("Invalid SSO URL: %w", err)
+	}
+	entityId, err := url.Parse(cfg.Saml.EntityId)
+	if err != nil {
+		return nil, fmt.Errorf("Invalid SSO EntityId: %w", err)
 	}
 
 	duration, _ := time.ParseDuration("8760h")
@@ -57,7 +61,7 @@ func CreateIdentityProvider() (*saml.IdentityProvider, error) {
 	return &saml.IdentityProvider{
 		Key:           certs.Get().PrivateKey,
 		Certificate:   certs.Get().Certificate,
-		MetadataURL:   *idpURL,
+		MetadataURL:   *entityId,
 		SSOURL:        *idpURL,
 		ValidDuration: &duration,
 	}, nil
