@@ -10,9 +10,9 @@ import (
 	"sync"
 
 	"github.com/aldisti/go-saml-idp/config"
+	"github.com/crewjam/saml"
 
 	"github.com/beevik/etree"
-	"github.com/crewjam/saml"
 	dsig "github.com/russellhaering/goxmldsig"
 )
 
@@ -48,6 +48,8 @@ func Get() *keystore {
 		if err != nil {
 			panic(fmt.Errorf("Failed to create signing context: %w", err))
 		}
+		// Use exclusive C14N canonicalization (http://www.w3.org/2001/10/xml-exc-c14n#)
+		sigCtx.Canonicalizer = dsig.MakeC14N10ExclusiveCanonicalizerWithPrefixList("")
 
 		ts = &keystore{
 			Certificate: certificate,
@@ -58,40 +60,55 @@ func Get() *keystore {
 	return ts
 }
 
-func SignAssertion(assertion *saml.Assertion) (*etree.Element, error) {
-	assertionBytes, err := xml.Marshal(assertion)
+func SignAssertion(assertion *etree.Element) (*etree.Element, error) {
+
+	doc := etree.NewDocumentWithRoot(assertion)
+	assertionXml, _ := doc.WriteToBytes()
+
+	var a saml.Assertion
+	if err := xml.Unmarshal(assertionXml, &a); err != nil {
+		return nil, err
+	}
+
+	signedDoc, err := ts.sigCtx.SignEnveloped(a.Element())
 	if err != nil {
-		return nil, fmt.Errorf("Failed to marshal assertion: %w", err)
+		return nil, fmt.Errorf("Failed to sign assertion: %w", err)
 	}
-
-	doc := etree.NewDocument()
-	if err = doc.ReadFromBytes(assertionBytes); err != nil {
-		return nil, fmt.Errorf("Failed to read document: %w", err)
-	}
-
-	signedDoc, err := ts.sigCtx.SignEnveloped(doc.Root())
-	if err != nil {
-		return nil, fmt.Errorf("Failed to sign doc: %w", err)
-	}
-
 	return signedDoc, nil
 }
 
-func SignResponse(response *etree.Document) ([]byte, error) {
+func SignResponse(response *etree.Document) (*etree.Element, error) {
+
+	assertionIndex, err := FindElementIndexByTag(response.Root(), "Assertion")
+	if err != nil {
+		return nil, err
+	}
+
+	assertion := response.Root().ChildElements()[assertionIndex]
+	signedAssertion, err := SignAssertion(assertion)
+	if err != nil {
+		return nil, err
+	}
+	response.Root().RemoveChildAt(assertionIndex)
+	response.Root().InsertChildAt(assertionIndex, signedAssertion)
+
 	signedDoc, err := ts.sigCtx.SignEnveloped(response.Root())
 	if err != nil {
 		return nil, fmt.Errorf("Failed to sign response: %w", err)
 	}
+	return signedDoc, nil
+}
 
-	// Convert etree.Element back to bytes
-	signedDocument := etree.NewDocument()
-	signedDocument.SetRoot(signedDoc)
-	signedXml, err := signedDocument.WriteToBytes()
-	if err != nil {
-		return nil, fmt.Errorf("Failed to write signed response to bytes: %w", err)
+func FindElementIndexByTag(root *etree.Element, tag string) (int, error) {
+	if root == nil {
+		return -1, fmt.Errorf("Element is null")
 	}
-
-	return signedXml, nil
+	for i, child := range root.ChildElements() {
+		if child.Tag == tag {
+			return i, nil
+		}
+	}
+	return -1, fmt.Errorf("Cannot find element with tag: %s", tag)
 }
 
 func loadCertificate(path string) (*x509.Certificate, error) {

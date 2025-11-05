@@ -12,5 +12,6 @@ require (
 require (
 	github.com/jonboulle/clockwork v0.5.0 // indirect
 	github.com/mattermost/xml-roundtrip-validator v0.1.0 // indirect
+	github.com/nbio/xml v0.0.0-20251016084110-a619c1115f34 // indirect
 	golang.org/x/crypto v0.33.0 // indirect
 )

@@ -77,11 +77,11 @@ func HandleRequest(encodedRequest []byte) ([]byte, string, error) {
 		return nil, "", err
 	}
 
-	return encode(responseXML), destination, nil
+	return Encode(responseXML), destination, nil
 }
 
 func parseRequest(encodedRequest []byte) (*saml.AuthnRequest, error) {
-	decodedRequest, err := decode(encodedRequest)
+	decodedRequest, err := Decode(encodedRequest)
 	if err != nil {
 		return nil, fmt.Errorf("Failed to decode request: %w", err)
 	}
@@ -98,34 +98,41 @@ func buildResponse(request *saml.AuthnRequest) ([]byte, string, error) {
 		return nil, "", err
 	}
 
-	assertion := getAssertion(request, destination)
+	response := getResponse(request, destination)
 
-	signedAssertion, err := certs.SignAssertion(assertion)
-	if err != nil {
-		return nil, "", fmt.Errorf("Failed to sign assertion: %w", err)
-	}
+	// s, _ := response.WriteToBytes()
+	// fmt.Println(string(Encode(s)))
 
-	response, err := getResponse(request, signedAssertion, destination)
-	if err != nil {
-		return nil, "", fmt.Errorf("Failed to build response: %w", err)
-	}
-
-	signedResponseXML, err := certs.SignResponse(response)
+	signedResponse, err := certs.SignResponse(response)
 	if err != nil {
 		return nil, "", fmt.Errorf("Failed to sign response: %w", err)
 	}
+	responseSignature := signedResponse.ChildElements()[len(signedResponse.ChildElements()) - 1]
+	response.Root().AddChild(responseSignature)
 
-	return signedResponseXML, destination, nil
+	index, err := certs.FindElementIndexByTag(response.Root(), "Assertion")
+	if err != nil {
+		fmt.Println(err)
+	}
+
+	assertion := response.Root().ChildElements()[index]
+	assertion.CreateAttr("xmlns:saml", "urn:oasis:names:tc:SAML:2.0:assertion")
+
+	responseXml, err := response.WriteToBytes()
+	if err != nil {
+		return nil, "", fmt.Errorf("Failed to marshal response: %w", err)
+	}
+
+	return responseXml, destination, nil
 }
 
-func getResponse(request *saml.AuthnRequest, signedAssertion *etree.Element, destination string) (*etree.Document, error) {
+func getResponse(request *saml.AuthnRequest, destination string) *etree.Document {
 	cfg := config.Get()
 	responseID := "_" + uuid.NewString()
-	issueInstant := time.Now().UTC().Format(TIME_FORMAT)
+	issueInstant := time.Now().UTC().Add(time.Duration(5) * time.Millisecond).Format(TIME_FORMAT)
 
 	// Build the complete response XML
 	responseDoc := etree.NewDocument()
-	responseDoc.CreateProcInst("xml", `version="1.0" encoding="UTF-8"`)
 
 	response := responseDoc.CreateElement("samlp:Response")
 	response.CreateAttr("xmlns:samlp", "urn:oasis:names:tc:SAML:2.0:protocol")
@@ -136,20 +143,95 @@ func getResponse(request *saml.AuthnRequest, signedAssertion *etree.Element, des
 	response.CreateAttr("Destination", destination)
 	response.CreateAttr("InResponseTo", request.ID)
 
-	// Add Issuer
+	// Issuer
 	issuer := response.CreateElement("saml:Issuer")
 	issuer.CreateAttr("Format", "urn:oasis:names:tc:SAML:2.0:nameid-format:entity")
 	issuer.SetText(cfg.Saml.EntityId)
 
-	// Add Status
+	// Status
 	status := response.CreateElement("samlp:Status")
 	statusCode := status.CreateElement("samlp:StatusCode")
 	statusCode.CreateAttr("Value", "urn:oasis:names:tc:SAML:2.0:status:Success")
 
-	// Add the signed assertion - recursively copy all attributes including namespaces
-	response.AddChild(copyElementWithNamespaces(signedAssertion))
+	responseId := "_" + uuid.NewString()
+	notAfter := time.Now().UTC().Add(time.Duration(cfg.Saml.Expiration) * time.Minute)
+	user, userId := getRandUser()
 
-	return responseDoc, nil
+	// Assertion
+	assertion := response.CreateElement("saml:Assertion")
+	assertion.CreateAttr("xmlns:saml", "urn:oasis:names:tc:SAML:2.0:assertion")
+	assertion.CreateAttr("ID", responseId)
+	assertion.CreateAttr("Version", "2.0")
+	assertion.CreateAttr("IssueInstant", issueInstant)
+	assertion.CreateAttr("xmlns:xs", "http://www.w3.org/2001/XMLSchema")
+	assertion.CreateAttr("xmlns:xsi", "http://www.w3.org/2001/XMLSchema-instance")
+
+	// Issuer
+	assertionIssuer := assertion.CreateElement("saml:Issuer")
+	assertionIssuer.CreateAttr("Format", "urn:oasis:names:tc:SAML:2.0:nameid-format:entity")
+	assertionIssuer.SetText(cfg.Saml.EntityId)
+
+	// Subject
+	subject := assertion.CreateElement("saml:Subject")
+	nameID := subject.CreateElement("saml:NameID")
+	nameID.CreateAttr("Format", "urn:oasis:names:tc:SAML:2.0:nameid-format:transient")
+	nameID.CreateAttr("NameQualifier", cfg.Saml.EntityId)
+	nameID.SetText(userId)
+
+	// Subject Confirmation
+	subjectConfirmation := subject.CreateElement("saml:SubjectConfirmation")
+	subjectConfirmation.CreateAttr("Method", "urn:oasis:names:tc:SAML:2.0:cm:bearer")
+	subjectConfirmationData := subjectConfirmation.CreateElement("saml:SubjectConfirmationData")
+	subjectConfirmationData.CreateAttr("InResponseTo", request.ID)
+	subjectConfirmationData.CreateAttr("NotBefore", issueInstant)
+	subjectConfirmationData.CreateAttr("NotOnOrAfter", notAfter.Format(TIME_FORMAT))
+	subjectConfirmationData.CreateAttr("Recipient", destination)
+
+	// Conditions
+	conditions := assertion.CreateElement("saml:Conditions")
+	conditions.CreateAttr("NotBefore", issueInstant)
+	conditions.CreateAttr("NotOnOrAfter", notAfter.Format(TIME_FORMAT))
+	audienceRestriction := conditions.CreateElement("saml:AudienceRestriction")
+	audience := audienceRestriction.CreateElement("saml:Audience")
+	audience.SetText(request.Issuer.Value)
+
+	// AuthnStatements
+	authnStatement := assertion.CreateElement("saml:AuthnStatement")
+	authnStatement.CreateAttr("AuthnInstant", issueInstant)
+	authnStatement.CreateAttr("SessionIndex", uuid.NewString())
+	authnContext := authnStatement.CreateElement("saml:AuthnContext")
+	authnContextClassRef := authnContext.CreateElement("saml:AuthnContextClassRef")
+	authnContextClassRef.SetText("https://www.spid.gov.it/SpidL2")
+
+	// AttributeStatements
+	attributeStatement := assertion.CreateElement("saml:AttributeStatement")
+	for _, attr := range user {
+		attribute := attributeStatement.CreateElement("saml:Attribute")
+		attribute.CreateAttr("Name", attr.Name)
+		attribute.CreateAttr("NameFormat", attr.NameFormat)
+		for _, value := range attr.Values {
+			attributeValue := attribute.CreateElement("saml:AttributeValue")
+			attributeValue.CreateAttr("xmlns:xs", "http://www.w3.org/2001/XMLSchema")
+			attributeValue.CreateAttr("xmlns:xsi", "http://www.w3.org/2001/XMLSchema-instance")
+			attributeValue.CreateAttr("xsi:type", "xs:string")
+			attributeValue.SetText(value.Value)
+		}
+	}
+
+	return responseDoc
+}
+
+func getRandUser() ([]saml.Attribute, string) {
+	index := rand.IntN(len(users))
+	return users[index], userIds[index]
+}
+
+func getDestination(request *saml.AuthnRequest) (string, error) {
+	if request.AssertionConsumerServiceURL != "" {
+		return request.AssertionConsumerServiceURL, nil
+	} else {
+		return config.Get().GetAcs(request.Issuer.Value, request.AssertionConsumerServiceIndex)
+	}
 }
 
 // copyElementWithNamespaces recursively copies an element and all its children,
@@ -179,78 +261,9 @@ func copyElementWithNamespaces(src *etree.Element) *etree.Element {
 	return dst
 }
 
-func getAssertion(request *saml.AuthnRequest, destination string) *saml.Assertion {
-	cfg := config.Get()
-
-	responseId := uuid.NewString()
-
-	issueInstant := time.Now().UTC()
-	notAfter := issueInstant.Add(time.Duration(cfg.Saml.Expiration) * time.Minute)
-
-	user, userId := getRandUser()
-
-	return &saml.Assertion{
-		ID:           responseId,
-		Version:      "2.0",
-		IssueInstant: issueInstant,
-		Issuer: saml.Issuer{
-			Format: "urn:oasis:names:tc:SAML:2.0:nameid-format:entity",
-			Value:  cfg.Saml.EntityId,
-		},
-		Subject: &saml.Subject{
-			NameID: &saml.NameID{
-				Format:        "urn:oasis:names:tc:SAML:2.0:nameid-format:transient",
-				NameQualifier: cfg.Saml.EntityId,
-				Value:         userId,
-			},
-			SubjectConfirmations: []saml.SubjectConfirmation{{
-				Method: "urn:oasis:names:tc:SAML:2.0:cm:bearer",
-				SubjectConfirmationData: &saml.SubjectConfirmationData{
-					InResponseTo: request.ID,
-					NotBefore:    issueInstant,
-					NotOnOrAfter: notAfter,
-					Recipient:    destination,
-				},
-			}},
-		},
-		Conditions: &saml.Conditions{
-			NotBefore:    issueInstant,
-			NotOnOrAfter: notAfter,
-			AudienceRestrictions: []saml.AudienceRestriction{{
-				Audience: saml.Audience{Value: request.Issuer.Value},
-			}},
-		},
-		AuthnStatements: []saml.AuthnStatement{{
-			AuthnInstant: issueInstant,
-			SessionIndex: uuid.NewString(),
-			AuthnContext: saml.AuthnContext{
-				AuthnContextClassRef: &saml.AuthnContextClassRef{
-					Value: "https://www.spid.gov.it/SpidL2",
-				},
-			},
-		}},
-		AttributeStatements: []saml.AttributeStatement{{
-			Attributes: user,
-		}},
-	}
-}
-
-func getRandUser() ([]saml.Attribute, string) {
-	index := rand.IntN(len(users))
-	return users[index], userIds[index]
-}
-
-func getDestination(request *saml.AuthnRequest) (string, error) {
-	if request.AssertionConsumerServiceURL != "" {
-		return request.AssertionConsumerServiceURL, nil
-	} else {
-		return config.Get().GetAcs(request.Issuer.Value, request.AssertionConsumerServiceIndex)
-	}
-}
-
-// decode decodes from base64 a slice of bytes.
-// Used to decode an incoming request so it can be unmarhalled.
-func decode(encoded []byte) ([]byte, error) {
+// Decode decodes from base64 a slice of bytes.
+// Used to Decode an incoming request so it can be unmarhalled.
+func Decode(encoded []byte) ([]byte, error) {
 	decodedLen := b64.StdEncoding.DecodedLen(len(encoded))
 	decoded := make([]byte, decodedLen)
 	if _, err := b64.StdEncoding.Decode(decoded, encoded); err != nil {
@@ -259,9 +272,9 @@ func decode(encoded []byte) ([]byte, error) {
 	return decoded, nil
 }
 
-// encode encodes into base64 a slice of bytes.
-// Used to encode a marshalled response.
-func encode(plain []byte) []byte {
+// Encode encodes into base64 a slice of bytes.
+// Used to Encode a marshalled response.
+func Encode(plain []byte) []byte {
 	encoded := make([]byte, b64.StdEncoding.EncodedLen(len(plain)))
 	b64.StdEncoding.Encode(encoded, plain)
 	return encoded
