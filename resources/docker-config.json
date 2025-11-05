@@ -1,17 +1,16 @@
 {
     "http": {
-        "viewUrl": "http://localhost:8095",
-        "port": 8095,
+        "viewUrl": "http://localhost:8080",
+        "port": 8080,
         "contextPath": "",
-        "headers": {
-        }
+        "headers": {}
     },
     "certs": {
-        "key": "/key.pem",
-        "cert": "/cert.pem"
+        "key": "/resources/key.pem",
+        "cert": "/resources/cert.pem"
     },
     "saml": {
-        "entityId": "http://localhost:8095",
+        "entityId": "sso.example.com",
         "expiration": 3600,
         "indexes": {
             "": {
@@ -25,7 +24,7 @@
             "familyName": "Rossi",
             "email": "mrossi@example.com",
             "fiscalNumber": "TINIT-RSSMRA80A01H501U",
-            "dateOfBirth": "2004-02-20"
+            "dateOfBirth": "2004-12-20"
         }
     ]
 }
