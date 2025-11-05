@@ -4,13 +4,11 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
-	"encoding/xml"
 	"fmt"
 	"os"
 	"sync"
 
 	"github.com/aldisti/go-saml-idp/config"
-	"github.com/crewjam/saml"
 
 	"github.com/beevik/etree"
 	dsig "github.com/russellhaering/goxmldsig"
@@ -62,15 +60,7 @@ func Get() *keystore {
 
 func SignAssertion(assertion *etree.Element) (*etree.Element, error) {
 
-	doc := etree.NewDocumentWithRoot(assertion)
-	assertionXml, _ := doc.WriteToBytes()
-
-	var a saml.Assertion
-	if err := xml.Unmarshal(assertionXml, &a); err != nil {
-		return nil, err
-	}
-
-	signedDoc, err := ts.sigCtx.SignEnveloped(a.Element())
+	signedDoc, err := ts.sigCtx.SignEnveloped(assertion)
 	if err != nil {
 		return nil, fmt.Errorf("Failed to sign assertion: %w", err)
 	}
@@ -78,20 +68,6 @@ func SignAssertion(assertion *etree.Element) (*etree.Element, error) {
 }
 
 func SignResponse(response *etree.Document) (*etree.Element, error) {
-
-	assertionIndex, err := FindElementIndexByTag(response.Root(), "Assertion")
-	if err != nil {
-		return nil, err
-	}
-
-	assertion := response.Root().ChildElements()[assertionIndex]
-	signedAssertion, err := SignAssertion(assertion)
-	if err != nil {
-		return nil, err
-	}
-	response.Root().RemoveChildAt(assertionIndex)
-	response.Root().InsertChildAt(assertionIndex, signedAssertion)
-
 	signedDoc, err := ts.sigCtx.SignEnveloped(response.Root())
 	if err != nil {
 		return nil, fmt.Errorf("Failed to sign response: %w", err)

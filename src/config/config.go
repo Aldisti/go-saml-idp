@@ -57,7 +57,7 @@ func (c *Config) GetAcs(entityId, index string) (string, error) {
 	}
 	acs, ok := indexes[index]
 	if !ok {
-		return "", fmt.Errorf("Index %s not found for %s", index, entityId)
+		return "", fmt.Errorf("Index %s not found for entity %s", index, entityId)
 	}
 	return acs, nil
 }

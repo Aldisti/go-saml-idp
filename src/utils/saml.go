@@ -74,6 +74,8 @@ func parseRequest(encodedRequest []byte) (*saml.AuthnRequest, error) {
 	return &request, nil
 }
 
+// This function is the heart of the Response building logic,
+// creates, signs and then marshals the Assertion and Response.
 func buildResponse(request *saml.AuthnRequest) ([]byte, string, error) {
 	destination, err := getDestination(request)
 	if err != nil {
@@ -81,21 +83,22 @@ func buildResponse(request *saml.AuthnRequest) ([]byte, string, error) {
 	}
 
 	response := getResponse(request, destination)
+	assertion := getAssertion(request, destination)
+
+	signedAssertion, err := certs.SignAssertion(assertion.Root())
+	if err != nil {
+		return nil, "", fmt.Errorf("Failed to sign assertion: %w", err)
+	}
+
+	assertion.Root().AddChild(lastChild(signedAssertion))
+	response.Root().AddChild(assertion.Root())
 
 	signedResponse, err := certs.SignResponse(response)
 	if err != nil {
 		return nil, "", fmt.Errorf("Failed to sign response: %w", err)
 	}
-	responseSignature := signedResponse.ChildElements()[len(signedResponse.ChildElements()) - 1]
-	response.Root().AddChild(responseSignature)
 
-	index, err := certs.FindElementIndexByTag(response.Root(), "Assertion")
-	if err != nil {
-		fmt.Println(err)
-	}
-
-	assertion := response.Root().ChildElements()[index]
-	assertion.CreateAttr("xmlns:saml", "urn:oasis:names:tc:SAML:2.0:assertion")
+	response.Root().AddChild(lastChild(signedResponse))
 
 	responseXml, err := response.WriteToBytes()
 	if err != nil {
@@ -132,12 +135,23 @@ func getResponse(request *saml.AuthnRequest, destination string) *etree.Document
 	statusCode := status.CreateElement("samlp:StatusCode")
 	statusCode.CreateAttr("Value", "urn:oasis:names:tc:SAML:2.0:status:Success")
 
+	return responseDoc
+}
+
+func getAssertion(request *saml.AuthnRequest, destination string) *etree.Document {
+	cfg := config.Get()
+
 	responseId := "_" + uuid.NewString()
-	notAfter := time.Now().UTC().Add(time.Duration(cfg.Saml.Expiration) * time.Minute)
+	now := time.Now().UTC()
+	issueInstant := now.Format(TIME_FORMAT)
+	notBefore := now.Add(time.Duration(5) * time.Millisecond).Format(TIME_FORMAT)
+	notAfter := now.Add(time.Duration(cfg.Saml.Expiration) * time.Minute).Format(TIME_FORMAT)
 	user, userId := getRandUser()
 
+	assertionDoc := etree.NewDocument()
+
 	// Assertion
-	assertion := response.CreateElement("saml:Assertion")
+	assertion := assertionDoc.CreateElement("saml:Assertion")
 	assertion.CreateAttr("xmlns:saml", "urn:oasis:names:tc:SAML:2.0:assertion")
 	assertion.CreateAttr("ID", responseId)
 	assertion.CreateAttr("Version", "2.0")
@@ -162,14 +176,14 @@ func getResponse(request *saml.AuthnRequest, destination string) *etree.Document
 	subjectConfirmation.CreateAttr("Method", "urn:oasis:names:tc:SAML:2.0:cm:bearer")
 	subjectConfirmationData := subjectConfirmation.CreateElement("saml:SubjectConfirmationData")
 	subjectConfirmationData.CreateAttr("InResponseTo", request.ID)
-	subjectConfirmationData.CreateAttr("NotBefore", issueInstant)
-	subjectConfirmationData.CreateAttr("NotOnOrAfter", notAfter.Format(TIME_FORMAT))
+	subjectConfirmationData.CreateAttr("NotBefore", notBefore)
+	subjectConfirmationData.CreateAttr("NotOnOrAfter", notAfter)
 	subjectConfirmationData.CreateAttr("Recipient", destination)
 
 	// Conditions
 	conditions := assertion.CreateElement("saml:Conditions")
-	conditions.CreateAttr("NotBefore", issueInstant)
-	conditions.CreateAttr("NotOnOrAfter", notAfter.Format(TIME_FORMAT))
+	conditions.CreateAttr("NotBefore", notBefore)
+	conditions.CreateAttr("NotOnOrAfter", notAfter)
 	audienceRestriction := conditions.CreateElement("saml:AudienceRestriction")
 	audience := audienceRestriction.CreateElement("saml:Audience")
 	audience.SetText(request.Issuer.Value)
@@ -196,14 +210,23 @@ func getResponse(request *saml.AuthnRequest, destination string) *etree.Document
 		attributeValue.SetText(value)
 	}
 
-	return responseDoc
+	return assertionDoc
 }
 
+// Retrieve the last child of an element.
+// WARNING: this function is not safe.
+func lastChild(elem *etree.Element) *etree.Element {
+	return elem.ChildElements()[len(elem.ChildElements()) - 1]
+}
+
+// Retrieve a random user from the Configuration.
 func getRandUser() (map[string]string, string) {
 	user := users[rand.IntN(usersLen)]
 	return user, user["spidCode"]
 }
 
+// Given a SAML Request returns the desired Destination URI.
+// Returns error only when the SP used an index unkown to the IdP.
 func getDestination(request *saml.AuthnRequest) (string, error) {
 	if request.AssertionConsumerServiceURL != "" {
 		return request.AssertionConsumerServiceURL, nil
