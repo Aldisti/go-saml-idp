@@ -18,30 +18,12 @@ import (
 
 const TIME_FORMAT = "2006-01-02T15:04:05.000Z"
 
-var users [][]saml.Attribute
-var userIds []string
+var users []map[string]string
+var usersLen int
 
 func SetupUsers() {
-	var i, j int
-
-	i = 0
-	users = make([][]saml.Attribute, len(config.Get().Users))
-	userIds = make([]string, len(config.Get().Users))
-	for _, user := range config.Get().Users {
-		j = 0
-		attributes := make([]saml.Attribute, len(user))
-		for name, value := range user {
-			attributes[j] = saml.Attribute{
-				Name:       name,
-				NameFormat: "urn:oasis:names:tc:SAML:2.0:attrname-format:basic",
-				Values:     []saml.AttributeValue{{Value: value}},
-			}
-			j++
-		}
-		users[i] = attributes
-		userIds[i] = user["spidCode"]
-		i++
-	}
+	users = config.Get().Users
+	usersLen = len(config.Get().Users)
 }
 
 func CreateIdentityProvider() (*saml.IdentityProvider, error) {
@@ -99,9 +81,6 @@ func buildResponse(request *saml.AuthnRequest) ([]byte, string, error) {
 	}
 
 	response := getResponse(request, destination)
-
-	// s, _ := response.WriteToBytes()
-	// fmt.Println(string(Encode(s)))
 
 	signedResponse, err := certs.SignResponse(response)
 	if err != nil {
@@ -205,25 +184,24 @@ func getResponse(request *saml.AuthnRequest, destination string) *etree.Document
 
 	// AttributeStatements
 	attributeStatement := assertion.CreateElement("saml:AttributeStatement")
-	for _, attr := range user {
+	for name, value := range user {
 		attribute := attributeStatement.CreateElement("saml:Attribute")
-		attribute.CreateAttr("Name", attr.Name)
-		attribute.CreateAttr("NameFormat", attr.NameFormat)
-		for _, value := range attr.Values {
-			attributeValue := attribute.CreateElement("saml:AttributeValue")
-			attributeValue.CreateAttr("xmlns:xs", "http://www.w3.org/2001/XMLSchema")
-			attributeValue.CreateAttr("xmlns:xsi", "http://www.w3.org/2001/XMLSchema-instance")
-			attributeValue.CreateAttr("xsi:type", "xs:string")
-			attributeValue.SetText(value.Value)
-		}
+		attribute.CreateAttr("Name", name)
+		attribute.CreateAttr("NameFormat", "urn:oasis:names:tc:SAML:2.0:attrname-format:basic")
+
+		attributeValue := attribute.CreateElement("saml:AttributeValue")
+		attributeValue.CreateAttr("xmlns:xs", "http://www.w3.org/2001/XMLSchema")
+		attributeValue.CreateAttr("xmlns:xsi", "http://www.w3.org/2001/XMLSchema-instance")
+		attributeValue.CreateAttr("xsi:type", "xs:string")
+		attributeValue.SetText(value)
 	}
 
 	return responseDoc
 }
 
-func getRandUser() ([]saml.Attribute, string) {
-	index := rand.IntN(len(users))
-	return users[index], userIds[index]
+func getRandUser() (map[string]string, string) {
+	user := users[rand.IntN(usersLen)]
+	return user, user["spidCode"]
 }
 
 func getDestination(request *saml.AuthnRequest) (string, error) {
@@ -232,33 +210,6 @@ func getDestination(request *saml.AuthnRequest) (string, error) {
 	} else {
 		return config.Get().GetAcs(request.Issuer.Value, request.AssertionConsumerServiceIndex)
 	}
-}
-
-// copyElementWithNamespaces recursively copies an element and all its children,
-// preserving all attributes including namespace declarations
-func copyElementWithNamespaces(src *etree.Element) *etree.Element {
-	dst := etree.NewElement(src.Tag)
-
-	// Copy all attributes (including namespace declarations)
-	for _, attr := range src.Attr {
-		dst.CreateAttr(attr.Key, attr.Value)
-	}
-
-	// Copy all child tokens (elements, text, etc.) in order
-	for _, child := range src.Child {
-		switch v := child.(type) {
-		case *etree.Element:
-			// Recursively copy child elements
-			dst.AddChild(copyElementWithNamespaces(v))
-		case *etree.CharData:
-			// Copy text/character data
-			dst.Child = append(dst.Child, &etree.CharData{
-				Data: v.Data,
-			})
-		}
-	}
-
-	return dst
 }
 
 // Decode decodes from base64 a slice of bytes.
