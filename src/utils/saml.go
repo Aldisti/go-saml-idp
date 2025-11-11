@@ -18,6 +18,8 @@ import (
 
 const TIME_FORMAT = "2006-01-02T15:04:05.000Z"
 
+const CLOCK_SKEW = 2 // in milliseconds
+
 var users []map[string]string
 var usersLen int
 
@@ -111,7 +113,7 @@ func buildResponse(request *saml.AuthnRequest) ([]byte, string, error) {
 func getResponse(request *saml.AuthnRequest, destination string) *etree.Document {
 	cfg := config.Get()
 	responseID := "_" + uuid.NewString()
-	issueInstant := time.Now().UTC().Add(time.Duration(5) * time.Millisecond).Format(TIME_FORMAT)
+	issueInstant := request.IssueInstant.Add(time.Duration(CLOCK_SKEW) * time.Millisecond)
 
 	// Build the complete response XML
 	responseDoc := etree.NewDocument()
@@ -121,7 +123,7 @@ func getResponse(request *saml.AuthnRequest, destination string) *etree.Document
 	response.CreateAttr("xmlns:saml", "urn:oasis:names:tc:SAML:2.0:assertion")
 	response.CreateAttr("ID", responseID)
 	response.CreateAttr("Version", "2.0")
-	response.CreateAttr("IssueInstant", issueInstant)
+	response.CreateAttr("IssueInstant", issueInstant.Format(TIME_FORMAT))
 	response.CreateAttr("Destination", destination)
 	response.CreateAttr("InResponseTo", request.ID)
 
@@ -142,9 +144,9 @@ func getAssertion(request *saml.AuthnRequest, destination string) *etree.Documen
 	cfg := config.Get()
 
 	responseId := "_" + uuid.NewString()
-	now := time.Now().UTC()
+	now := request.IssueInstant.Add(time.Duration(CLOCK_SKEW) * time.Millisecond)
 	issueInstant := now.Format(TIME_FORMAT)
-	notBefore := now.Add(time.Duration(5) * time.Millisecond).Format(TIME_FORMAT)
+	notBefore := now.Add(time.Duration(CLOCK_SKEW) * time.Millisecond).Format(TIME_FORMAT)
 	notAfter := now.Add(time.Duration(cfg.Saml.Expiration) * time.Minute).Format(TIME_FORMAT)
 	user, userId := getRandUser()
 
